@@ -1,0 +1,173 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:13000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  artifact-init:
+    image: busybox:1.36
+    command: ["sh", "-c", "mkdir -p /data/artifacts && chown -R 65534:65534 /data/artifacts && chmod -R u+rwx /data/artifacts"]
+    volumes:
+      - artifact-data:/data/artifacts
+    restart: "no"
+
+  api:
+    build:
+      context: .
+    environment:
+      AMF_APP_NAME: "Automated Model Factory"
+      AMF_ENVIRONMENT: development
+      AMF_LOG_LEVEL: INFO
+      AMF_DATABASE_URL: postgresql+asyncpg://amf:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/amf
+      AMF_REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
+      AMF_ARTIFACT_ROOT: /data/artifacts
+      AMF_AUTH_MODE: ${AMF_AUTH_MODE:-development}
+      AMF_API_BEARER_TOKEN: ${AMF_API_BEARER_TOKEN:-}
+      AMF_API_BEARER_SUBJECT: ${AMF_API_BEARER_SUBJECT:-production-user}
+      AMF_RATE_LIMIT_PER_MINUTE: ${AMF_RATE_LIMIT_PER_MINUTE:-120}
+    ports:
+      - "127.0.0.1:18000:8000"
+    depends_on:
+      artifact-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - artifact-data:/data/artifacts
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
+    stop_grace_period: 30s
+
+  migrate:
+    build:
+      context: .
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment:
+      AMF_DATABASE_URL: postgresql+asyncpg://amf:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/amf
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
+  worker:
+    build:
+      context: .
+    command: ["/app/.venv/bin/python", "-m", "amf.worker"]
+    environment:
+      AMF_ENVIRONMENT: development
+      AMF_LOG_LEVEL: INFO
+      AMF_DATABASE_URL: postgresql+asyncpg://amf:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/amf
+      AMF_REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
+      AMF_ARTIFACT_ROOT: /data/artifacts
+    depends_on:
+      artifact-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - artifact-data:/data/artifacts
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: 2G
+    stop_grace_period: 30s
+    profiles: ["worker"]
+
+  scheduler:
+    build:
+      context: .
+    command: ["/app/.venv/bin/python", "-m", "amf.scheduler"]
+    environment:
+      AMF_ENVIRONMENT: development
+      AMF_LOG_LEVEL: INFO
+      AMF_DATABASE_URL: postgresql+asyncpg://amf:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/amf
+      AMF_SCHEDULER_INTERVAL_SECONDS: ${AMF_SCHEDULER_INTERVAL_SECONDS:-5}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    profiles: ["worker", "scale"]
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: amf
+      POSTGRES_USER: amf
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U amf -d amf"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: 2G
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  artifact-data:

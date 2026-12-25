@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.7"
+          python-version: "3.14"
+      - run: uv sync --locked --dev
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - run: uv build
+      - run: uv lock --check
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: POSTGRES_PASSWORD=test-password REDIS_PASSWORD=test-redis-password docker compose config --quiet
+      - run: docker build --tag automated-model-factory-ci:${{ github.sha }} .

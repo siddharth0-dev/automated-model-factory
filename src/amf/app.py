@@ -118,7 +118,8 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(InProcessRateLimitMiddleware, limit=settings.rate_limit_per_minute)
+    if settings.environment.casefold() != "development":
+        app.add_middleware(InProcessRateLimitMiddleware, limit=settings.rate_limit_per_minute)
     app.include_router(v1_router)
 
     @app.get("/docs", include_in_schema=False)

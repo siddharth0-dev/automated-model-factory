@@ -84,6 +84,8 @@ mounted into the worker container.
 
 - Set `AMF_AUTH_MODE=production`, `AMF_API_BEARER_TOKEN`, and
   `AMF_API_BEARER_SUBJECT` outside development.
+- Request rate limiting is disabled in development; other environments use
+  `AMF_RATE_LIMIT_PER_MINUTE` (120 requests per process by default).
 - Set strong `POSTGRES_PASSWORD` and `REDIS_PASSWORD` values.
 - Use `scripts/backup.ps1` and `scripts/restore.ps1` for PostgreSQL backup/restore.
 - Restore only with `-MaintenanceConfirmed` after stopping writes and verifying the target backup.
